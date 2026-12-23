@@ -110,10 +110,20 @@ func (d *Directory) open(name string) (*os.File, fs.FileInfo, error) {
 
 // fileResponse returns a response to req with the content of file. It takes over file.
 func fileResponse(req *http1.Request, file *os.File, info fs.FileInfo) (*http1.Response, error) {
+	fileType := contentType(info.Name())
+	canCompress := isCompressible(fileType)
+	// A client that asks for a range usually has a part of the uncompressed file.
+	isCompressed := canCompress && len(req.Header.Values("Range")) == 0 && prefersGzip(req)
 	current := newVersion(info)
+	if isCompressed {
+		current = current.compressed()
+	}
 	header := textproto.MIMEHeader{
 		"Etag":          {current.tag},
 		"Last-Modified": {current.lastModified()},
+	}
+	if canCompress {
+		header.Set("Vary", "Accept-Encoding")
 	}
 	status := current.evaluateConditions(req)
 	if status == http1.StatusNotModified {
@@ -123,10 +133,15 @@ func fileResponse(req *http1.Request, file *os.File, info fs.FileInfo) (*http1.R
 		return http1.StatusResponse(status), file.Close()
 	}
 
-	header.Set("Accept-Ranges", "bytes")
-	header.Set("Content-Type", contentType(info.Name()))
+	header.Set("Content-Type", fileType)
 	size := info.Size()
 	sent := byteRange{length: size}
+	if isCompressed {
+		header.Set("Content-Encoding", "gzip")
+		return &http1.Response{Status: status, Header: header, Content: &gzipContent{fileContent{file: file, sent: sent}}}, nil
+	}
+
+	header.Set("Accept-Ranges", "bytes")
 	if part, ok := requestedRange(req, current, size); ok {
 		if part.length == 0 {
 			resp := http1.StatusResponse(http1.StatusRangeNotSatisfiable)

@@ -27,6 +27,12 @@ func newVersion(info fs.FileInfo) version {
 	}
 }
 
+// compressed returns the version of the compressed content, which needs its own tag.
+func (v version) compressed() version {
+	v.tag = strings.TrimSuffix(v.tag, `"`) + `-gzip"`
+	return v
+}
+
 // lastModified returns the value of the Last-Modified field, which can't be a time in
 // the future.
 func (v version) lastModified() string {
