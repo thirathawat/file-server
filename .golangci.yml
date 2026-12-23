@@ -8,6 +8,7 @@ linters:
     - durationcheck
     - errcheck
     - errorlint
+    - exhaustive
     - godoclint
     - godot
     - govet
@@ -27,6 +28,8 @@ linters:
         - (net.Listener).Close
     errorlint:
       errorf: false
+    exhaustive:
+      check: [map]
     godoclint:
       default: basic
       enable: [require-pkg-doc, require-doc, start-with-name, single-pkg-doc]
