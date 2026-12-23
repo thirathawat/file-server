@@ -3,6 +3,7 @@ package files
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -33,7 +34,7 @@ func New(root *os.Root, logger *slog.Logger) *Directory {
 // Respond returns the response to a request. It's safe for concurrent use.
 func (d *Directory) Respond(req *http1.Request) *http1.Response {
 	if allowed := []string{"GET", "HEAD"}; !slices.Contains(allowed, req.Method) {
-		resp := http1.ErrorResponse(http1.StatusMethodNotAllowed)
+		resp := http1.StatusResponse(http1.StatusMethodNotAllowed)
 		resp.Header.Set("Allow", strings.Join(allowed, ", "))
 		return resp
 	}
@@ -46,14 +47,14 @@ func (d *Directory) Respond(req *http1.Request) *http1.Response {
 
 func (d *Directory) response(req *http1.Request) (*http1.Response, error) {
 	if req.Path == "/" {
-		return d.directoryResponse(".", req.Path)
+		return d.directoryResponse(req, ".")
 	}
 	name, isDirectory := strings.CutSuffix(strings.TrimPrefix(req.Path, "/"), "/")
 	if !fs.ValidPath(name) || name == "." {
 		return nil, fs.ErrNotExist
 	}
 	if isDirectory {
-		return d.directoryResponse(name, req.Path)
+		return d.directoryResponse(req, name)
 	}
 	file, info, err := d.open(name)
 	if err != nil {
@@ -62,18 +63,18 @@ func (d *Directory) response(req *http1.Request) (*http1.Response, error) {
 	if info.IsDir() {
 		// Links in a directory are relative to a path that ends with a slash.
 		location := &url.URL{Path: req.Path + "/"}
-		resp := http1.ErrorResponse(http1.StatusMovedPermanently)
+		resp := http1.StatusResponse(http1.StatusMovedPermanently)
 		resp.Header.Set("Location", location.String())
 		return resp, file.Close()
 	}
-	return fileResponse(file, info), nil
+	return fileResponse(req, file, info)
 }
 
 // directoryResponse returns the index.html of a directory, or else a listing.
-func (d *Directory) directoryResponse(name, urlPath string) (*http1.Response, error) {
+func (d *Directory) directoryResponse(req *http1.Request, name string) (*http1.Response, error) {
 	index, info, err := d.open(path.Join(name, "index.html"))
 	if err == nil && !info.IsDir() {
-		return fileResponse(index, info), nil
+		return fileResponse(req, index, info)
 	}
 	if err == nil {
 		err = index.Close()
@@ -86,7 +87,7 @@ func (d *Directory) directoryResponse(name, urlPath string) (*http1.Response, er
 		return nil, err
 	}
 	// This fails with ENOTDIR if it's another kind of file.
-	resp, err := listingResponse(directory, urlPath)
+	resp, err := listingResponse(directory, req.Path)
 	return resp, errors.Join(err, directory.Close())
 }
 
@@ -107,13 +108,35 @@ func (d *Directory) open(name string) (*os.File, fs.FileInfo, error) {
 	return file, info, nil
 }
 
-// fileResponse returns a response that owns file.
-func fileResponse(file *os.File, info fs.FileInfo) *http1.Response {
-	return &http1.Response{
-		Status:  http1.StatusOK,
-		Header:  textproto.MIMEHeader{"Content-Type": {contentType(info.Name())}},
-		Content: &fileContent{file: file, length: info.Size()},
+// fileResponse returns a response to req with the content of file. It takes over file.
+func fileResponse(req *http1.Request, file *os.File, info fs.FileInfo) (*http1.Response, error) {
+	current := newVersion(info)
+	header := textproto.MIMEHeader{
+		"Etag":          {current.tag},
+		"Last-Modified": {current.lastModified()},
 	}
+	status := current.evaluateConditions(req)
+	if status == http1.StatusNotModified {
+		return &http1.Response{Status: status, Header: header}, file.Close()
+	}
+	if status != http1.StatusOK {
+		return http1.StatusResponse(status), file.Close()
+	}
+
+	header.Set("Accept-Ranges", "bytes")
+	header.Set("Content-Type", contentType(info.Name()))
+	size := info.Size()
+	sent := byteRange{length: size}
+	if part, ok := requestedRange(req, current, size); ok {
+		if part.length == 0 {
+			resp := http1.StatusResponse(http1.StatusRangeNotSatisfiable)
+			resp.Header.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			return resp, file.Close()
+		}
+		status, sent = http1.StatusPartialContent, part
+		header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", part.start, part.start+part.length-1, size))
+	}
+	return &http1.Response{Status: status, Header: header, Content: &fileContent{file: file, sent: sent}}, nil
 }
 
 func contentType(name string) string {
@@ -126,12 +149,12 @@ func contentType(name string) string {
 func (d *Directory) errorResponse(req *http1.Request, err error) *http1.Response {
 	switch {
 	case isNotFound(err):
-		return http1.ErrorResponse(http1.StatusNotFound)
+		return http1.StatusResponse(http1.StatusNotFound)
 	case errors.Is(err, fs.ErrPermission):
-		return http1.ErrorResponse(http1.StatusForbidden)
+		return http1.StatusResponse(http1.StatusForbidden)
 	}
 	d.logger.Error("answer request", "method", req.Method, "path", req.Path, "error", err)
-	return http1.ErrorResponse(http1.StatusInternalServerError)
+	return http1.StatusResponse(http1.StatusInternalServerError)
 }
 
 // isNotFound reports whether err means that no file has the requested name.
@@ -153,20 +176,21 @@ func isNotFound(err error) bool {
 	return errors.As(err, &pathError) && !errors.As(err, &systemError) && !errors.Is(err, fs.ErrClosed)
 }
 
-// fileContent is the content of a file, up to its length when the response started.
+// fileContent is a range of a file. If the file grows after the response started, the
+// range stays the same.
 type fileContent struct {
-	file   *os.File
-	length int64
+	file *os.File
+	sent byteRange
 }
 
 // Length implements http1.Content.
 func (c *fileContent) Length() int64 {
-	return c.length
+	return c.sent.length
 }
 
 // WriteTo implements http1.Content.
 func (c *fileContent) WriteTo(w io.Writer) (int64, error) {
-	return io.Copy(w, io.LimitReader(c.file, c.length))
+	return io.Copy(w, io.NewSectionReader(c.file, c.sent.start, c.sent.length))
 }
 
 // Close implements http1.Content.

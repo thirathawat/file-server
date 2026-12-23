@@ -49,8 +49,8 @@ func (Text) Close() error {
 	return nil
 }
 
-// ErrorResponse returns a response that only explains its status.
-func ErrorResponse(status Status) *Response {
+// StatusResponse returns a response that only explains its status.
+func StatusResponse(status Status) *Response {
 	return &Response{
 		Status:  status,
 		Header:  textproto.MIMEHeader{"Content-Type": {"text/plain; charset=utf-8"}},
@@ -60,6 +60,19 @@ func ErrorResponse(status Status) *Response {
 
 // TimeFormat is the layout of times in fields. The times must be in UTC.
 const TimeFormat = "Mon, 02 Jan 2006 15:04:05 GMT"
+
+// ParseTime parses a time in a field. Clients can use two older layouts too.
+func ParseTime(text string) (time.Time, error) {
+	var err error
+	for _, layout := range []string{TimeFormat, time.RFC850, time.ANSIC} {
+		var parsed time.Time
+		parsed, err = time.Parse(layout, text)
+		if err == nil {
+			return parsed, nil
+		}
+	}
+	return time.Time{}, err
+}
 
 // writeBufferSize is large enough to send files in few system calls.
 const writeBufferSize = 32 << 10

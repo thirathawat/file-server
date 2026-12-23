@@ -9,13 +9,16 @@ type Status int
 const (
 	StatusOK                      Status = 200
 	StatusNoContent               Status = 204
+	StatusPartialContent          Status = 206
 	StatusMovedPermanently        Status = 301
 	StatusNotModified             Status = 304
 	StatusBadRequest              Status = 400
 	StatusForbidden               Status = 403
 	StatusNotFound                Status = 404
 	StatusMethodNotAllowed        Status = 405
+	StatusPreconditionFailed      Status = 412
 	StatusURITooLong              Status = 414
+	StatusRangeNotSatisfiable     Status = 416
 	StatusHeaderFieldsTooLarge    Status = 431
 	StatusInternalServerError     Status = 500
 	StatusNotImplemented          Status = 501
@@ -25,13 +28,16 @@ const (
 var reasons = map[Status]string{
 	StatusOK:                      "OK",
 	StatusNoContent:               "No Content",
+	StatusPartialContent:          "Partial Content",
 	StatusMovedPermanently:        "Moved Permanently",
 	StatusNotModified:             "Not Modified",
 	StatusBadRequest:              "Bad Request",
 	StatusForbidden:               "Forbidden",
 	StatusNotFound:                "Not Found",
 	StatusMethodNotAllowed:        "Method Not Allowed",
+	StatusPreconditionFailed:      "Precondition Failed",
 	StatusURITooLong:              "URI Too Long",
+	StatusRangeNotSatisfiable:     "Range Not Satisfiable",
 	StatusHeaderFieldsTooLarge:    "Request Header Fields Too Large",
 	StatusInternalServerError:     "Internal Server Error",
 	StatusNotImplemented:          "Not Implemented",

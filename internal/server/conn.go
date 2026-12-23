@@ -46,7 +46,7 @@ func (s *Server) answer(ctx context.Context, client *timedConn, requests *http1.
 	var invalid *http1.RequestError
 	if errors.As(err, &invalid) {
 		req = &http1.Request{ShouldClose: true}
-		return true, http1.WriteResponse(client, req, http1.ErrorResponse(invalid.Status))
+		return true, http1.WriteResponse(client, req, http1.StatusResponse(invalid.Status))
 	}
 	if err != nil {
 		return true, err

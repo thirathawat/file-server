@@ -28,7 +28,7 @@ func echoPath(req *http1.Request) *http1.Response {
 func echoBody(req *http1.Request) *http1.Response {
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
-		return http1.ErrorResponse(http1.StatusBadRequest)
+		return http1.StatusResponse(http1.StatusBadRequest)
 	}
 	return &http1.Response{Status: http1.StatusOK, Content: http1.Text(body)}
 }

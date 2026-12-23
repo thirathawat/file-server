@@ -199,16 +199,21 @@ func TestWriteResponseReportsLostConnection(t *testing.T) {
 			}
 		}
 	}
-	if err := WriteResponse(&brokenWriter{err: lost}, &Request{}, ErrorResponse(StatusNotFound)); !errors.Is(err, lost) {
+	if err := WriteResponse(&brokenWriter{err: lost}, &Request{}, StatusResponse(StatusNotFound)); !errors.Is(err, lost) {
 		t.Errorf("WriteResponse() error = %v for a short response, want %v", err, lost)
 	}
 }
 
 func TestStatusMatchesStandard(t *testing.T) {
+	// net/http keeps older names for these.
+	renamed := map[int]string{
+		int(StatusURITooLong):          "URI Too Long",
+		int(StatusRangeNotSatisfiable): "Range Not Satisfiable",
+	}
 	for status, reason := range reasons {
-		want := http.StatusText(int(status))
-		if status == StatusURITooLong {
-			want = "URI Too Long" // net/http keeps the name from an older standard.
+		want, ok := renamed[int(status)]
+		if !ok {
+			want = http.StatusText(int(status))
 		}
 		if reason != want {
 			t.Errorf("reason of %d = %q, want %q", int(status), reason, want)
@@ -216,9 +221,9 @@ func TestStatusMatchesStandard(t *testing.T) {
 	}
 }
 
-func TestErrorResponse(t *testing.T) {
+func TestStatusResponse(t *testing.T) {
 	var output bytes.Buffer
-	if err := WriteResponse(&output, &Request{}, ErrorResponse(StatusNotFound)); err != nil {
+	if err := WriteResponse(&output, &Request{}, StatusResponse(StatusNotFound)); err != nil {
 		t.Fatalf("WriteResponse() error = %v", err)
 	}
 	got, body, err := parseResponse(bufio.NewReader(&output), "GET")
@@ -226,9 +231,25 @@ func TestErrorResponse(t *testing.T) {
 		t.Fatalf("parse response: %v", err)
 	}
 	if got.Status != "404 Not Found" || body != "404 Not Found\n" {
-		t.Errorf("ErrorResponse(404) = %q with body %q, want 404 Not Found in both", got.Status, body)
+		t.Errorf("StatusResponse(404) = %q with body %q, want 404 Not Found in both", got.Status, body)
 	}
 	if contentType := got.Header.Get("Content-Type"); contentType != "text/plain; charset=utf-8" {
 		t.Errorf("Content-Type = %q, want plain text", contentType)
+	}
+}
+
+func TestParseTime(t *testing.T) {
+	want := time.Date(1994, time.November, 6, 8, 49, 37, 0, time.UTC)
+	for _, text := range []string{
+		"Sun, 06 Nov 1994 08:49:37 GMT",
+		"Sunday, 06-Nov-94 08:49:37 GMT",
+		"Sun Nov  6 08:49:37 1994",
+	} {
+		if got, err := ParseTime(text); err != nil || !got.Equal(want) {
+			t.Errorf("ParseTime(%q) = %v, %v, want %v", text, got, err, want)
+		}
+	}
+	if got, err := ParseTime("yesterday"); err == nil {
+		t.Errorf("ParseTime(yesterday) = %v, want an error", got)
 	}
 }

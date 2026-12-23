@@ -207,6 +207,9 @@ func TestClosesFiles(t *testing.T) {
 		request("GET", "/docs"),
 		request("GET", "/docs/"),
 		request("GET", "/pipe"),
+		request("GET", "/file", "If-None-Match", "*"),
+		request("GET", "/file", "If-Match", `"a"`),
+		request("GET", "/file", "Range", "bytes=9-"),
 	}
 	before := countOpenFiles(t)
 	for _, req := range requests {
