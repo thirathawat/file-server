@@ -12,6 +12,10 @@ import (
 // if the body is invalid, or an error of the connection.
 type Body struct {
 	source io.Reader
+	// expectsContinue means that the client waits before it sends the body.
+	expectsContinue bool
+	// continueTo gets the response that ends this wait, if it isn't nil.
+	continueTo io.Writer
 	// err is the error that ended the body.
 	err error
 }
@@ -19,6 +23,7 @@ type Body struct {
 // newBody returns the body of req, which starts at the next byte of buf.
 func newBody(req *Request, buf *bufio.Reader) (*Body, error) {
 	encodings, lengths := req.Header.Values("Transfer-Encoding"), req.Header.Values("Content-Length")
+	expectsContinue := !req.IsHTTP10 && strings.EqualFold(req.Header.Get("Expect"), "100-continue")
 	if len(encodings) > 0 {
 		// Other servers might disagree about where such a body ends, which lets a
 		// client hide a request in it.
@@ -32,7 +37,7 @@ func newBody(req *Request, buf *bufio.Reader) (*Body, error) {
 		if len(names) > 1 {
 			return nil, &RequestError{Status: StatusNotImplemented, reason: "unsupported transfer encoding"}
 		}
-		return &Body{source: &chunkReader{buf: buf}}, nil
+		return &Body{source: &chunkReader{buf: buf}, expectsContinue: expectsContinue}, nil
 	}
 	if len(lengths) == 0 {
 		return &Body{err: io.EOF}, nil
@@ -44,7 +49,7 @@ func newBody(req *Request, buf *bufio.Reader) (*Body, error) {
 	if length == 0 {
 		return &Body{err: io.EOF}, nil
 	}
-	return &Body{source: &fixedReader{buf: buf, remaining: length}}, nil
+	return &Body{source: &fixedReader{buf: buf, remaining: length}, expectsContinue: expectsContinue}, nil
 }
 
 // Read implements io.Reader.
@@ -52,9 +57,32 @@ func (b *Body) Read(p []byte) (int, error) {
 	if b.err != nil {
 		return 0, b.err
 	}
+	if b.continueTo != nil {
+		_, b.err = io.WriteString(b.continueTo, "HTTP/1.1 100 Continue\r\n\r\n")
+		b.continueTo = nil
+		if b.err != nil {
+			return 0, b.err
+		}
+	}
 	n, err := b.source.Read(p)
 	b.err = err
 	return n, err
+}
+
+// SendContinueOnRead makes the first read ask the client for the body, if the client
+// waits for that. The response goes to w.
+func (b *Body) SendContinueOnRead(w io.Writer) {
+	if b.expectsContinue {
+		b.continueTo = w
+	}
+}
+
+// Err returns the error that ended the body early, or nil.
+func (b *Body) Err() error {
+	if b.IsRead() {
+		return nil
+	}
+	return b.err
 }
 
 // IsRead reports whether the whole body was read, so that the next request follows.

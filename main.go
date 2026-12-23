@@ -20,6 +20,7 @@ import (
 type config struct {
 	listen string
 	dir    string
+	access files.Access
 }
 
 func main() {
@@ -50,6 +51,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&cfg.listen, "listen", "127.0.0.1:8080", "accept clients on this `host:port`")
 	flags.StringVar(&cfg.dir, "dir", ".", "share the files in this `directory`")
+	writable := flags.Bool("writable", false, "let clients create and replace files")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			flags.SetOutput(output)
@@ -59,6 +61,9 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 	}
 	if flags.NArg() > 0 {
 		return config{}, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if *writable {
+		cfg.access = files.Writable
 	}
 	return cfg, nil
 }
@@ -79,5 +84,5 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (err error) {
 		return err
 	}
 	logger.Info("accept clients", "directory", cfg.dir, "address", listener.Addr().String())
-	return server.New(files.New(root, logger).Respond, maxClients, logger).Serve(ctx, listener)
+	return server.New(files.New(root, cfg.access, logger).Respond, maxClients, logger).Serve(ctx, listener)
 }

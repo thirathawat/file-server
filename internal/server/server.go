@@ -36,7 +36,7 @@ const (
 	// reservedFiles is the number of file descriptors that clients can't use.
 	reservedFiles = 32
 	// filesPerClient is the number of file descriptors that a client needs: its
-	// connection, a file, and two directories on the way to the file.
+	// connection, and three directories while an upload renames its file.
 	filesPerClient = 4
 )
 

@@ -325,6 +325,54 @@ func TestBodyRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestBodyAsksClientToContinue(t *testing.T) {
+	const asks = "HTTP/1.1 100 Continue\r\n\r\n"
+	tests := []struct {
+		name string
+		head string
+		want string
+	}{
+		{"client waits", "PUT / HTTP/1.1\r\nHost: a\r\nExpect: 100-Continue\r\nContent-Length: 5\r\n\r\nhello", asks},
+		{"client waits with chunks", "PUT / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", asks},
+		{"client doesn't wait", "PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello", ""},
+		{"no body", "PUT / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\n\r\n", ""},
+		{"HTTP/1.0", "PUT / HTTP/1.0\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello", ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			req, err := NewReader(strings.NewReader(test.head)).ReadRequest()
+			if err != nil {
+				t.Fatalf("ReadRequest() error = %v", err)
+			}
+			var sent strings.Builder
+			req.Body.SendContinueOnRead(&sent)
+			if sent.Len() > 0 {
+				t.Errorf("sent %q before a read, want nothing", sent.String())
+			}
+			if _, err := io.ReadAll(iotest.OneByteReader(req.Body)); err != nil {
+				t.Errorf("Read() error = %v", err)
+			}
+			if sent.String() != test.want {
+				t.Errorf("sent %q, want %q", sent.String(), test.want)
+			}
+		})
+	}
+}
+
+func TestBodyReportsLostConnectionBeforeContinue(t *testing.T) {
+	req, err := NewReader(strings.NewReader("PUT / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\nhello")).ReadRequest()
+	if err != nil {
+		t.Fatalf("ReadRequest() error = %v", err)
+	}
+	lost := errors.New("lost")
+	req.Body.SendContinueOnRead(&brokenWriter{err: lost})
+	for range 2 {
+		if n, err := req.Body.Read(make([]byte, 5)); n != 0 || !errors.Is(err, lost) {
+			t.Errorf("Read() = %d, %v, want %v", n, err, lost)
+		}
+	}
+}
+
 func FuzzReadRequest(f *testing.F) {
 	f.Add("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
 	f.Add("PUT /a%20b HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello")

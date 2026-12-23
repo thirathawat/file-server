@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/thirathawat/file-server/internal/files"
 )
 
 const (
@@ -107,6 +109,39 @@ func TestServerSharesDirectory(t *testing.T) {
 	}
 }
 
+func TestServerAcceptsUpload(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	content := strings.Repeat("0123456789", 1_000_000)
+	for _, test := range []struct {
+		arguments []string
+		want      int
+	}{
+		{[]string{"-dir", dir}, http.StatusMethodNotAllowed},
+		{[]string{"-dir", dir, "-writable"}, http.StatusCreated},
+	} {
+		p := startProcess(t, test.arguments...)
+		req, err := http.NewRequest(http.MethodPut, p.url+"/file", strings.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := http.Client{Timeout: testTimeout}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != test.want {
+			t.Errorf("PUT status = %s with %q, want %d", resp.Status, test.arguments, test.want)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "file")); err != nil || string(got) != content {
+		t.Errorf("file has %d bytes, %v, want %d", len(got), err, len(content))
+	}
+}
+
 func TestServerStopsOnSignal(t *testing.T) {
 	for _, signal := range []os.Signal{syscall.SIGTERM, os.Interrupt} {
 		t.Run(signal.String(), func(t *testing.T) {
@@ -156,9 +191,9 @@ func TestParseConfig(t *testing.T) {
 	if want := (config{listen: "127.0.0.1:8080", dir: "."}); err != nil || got != want {
 		t.Errorf("parseConfig() = %+v, %v, want %+v", got, err, want)
 	}
-	arguments := []string{"-listen", ":80", "-dir", "docs"}
+	arguments := []string{"-listen", ":80", "-dir", "docs", "-writable"}
 	got, err = parseConfig(arguments, &output)
-	if want := (config{listen: ":80", dir: "docs"}); err != nil || got != want {
+	if want := (config{listen: ":80", dir: "docs", access: files.Writable}); err != nil || got != want {
 		t.Errorf("parseConfig(%q) = %+v, %v, want %+v", arguments, got, err, want)
 	}
 	if output.Len() > 0 {

@@ -211,6 +211,27 @@ func TestDeliversResponseWhileClientSends(t *testing.T) {
 	}
 }
 
+func TestAsksForBodyOnlyIfHandlerReadsIt(t *testing.T) {
+	const head = "PUT /a HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n"
+
+	conn := dialTCP(t, startTCP(t, echoBody))
+	r := bufio.NewReader(conn)
+	send(t, conn, head)
+	if resp, _ := receive(t, r); resp.StatusCode != http.StatusContinue {
+		t.Errorf("first response = %s, want 100", resp.Status)
+	}
+	send(t, conn, "hello")
+	if resp, body := receive(t, r); resp.StatusCode != http.StatusOK || body != "hello" || resp.Close {
+		t.Errorf("response = %s %q, Close = %t, want 200 hello on an open connection", resp.Status, body, resp.Close)
+	}
+
+	conn = dialTCP(t, startTCP(t, echoPath))
+	send(t, conn, head)
+	if resp, _ := receive(t, bufio.NewReader(conn)); resp.StatusCode != http.StatusOK || !resp.Close {
+		t.Errorf("response = %s, Close = %t, want 200 and Close without a body", resp.Status, resp.Close)
+	}
+}
+
 func TestDropsSilentClient(t *testing.T) {
 	tests := []struct {
 		name string

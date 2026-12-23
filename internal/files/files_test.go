@@ -18,6 +18,11 @@ import (
 // share returns a handler for a new directory, and the path of the directory.
 func share(t *testing.T) (*Directory, string) {
 	t.Helper()
+	return shareWith(t, ReadOnly)
+}
+
+func shareWith(t *testing.T, access Access) (*Directory, string) {
+	t.Helper()
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -28,7 +33,7 @@ func share(t *testing.T) (*Directory, string) {
 			t.Error(err)
 		}
 	})
-	return New(root, slog.New(slog.DiscardHandler)), dir
+	return New(root, access, slog.New(slog.DiscardHandler)), dir
 }
 
 func writeFile(t *testing.T, content string, path ...string) {
@@ -240,7 +245,7 @@ func TestReportsBrokenDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	resp := New(root, slog.New(slog.NewTextHandler(&log, nil))).Respond(request("GET", "/file"))
+	resp := New(root, ReadOnly, slog.New(slog.NewTextHandler(&log, nil))).Respond(request("GET", "/file"))
 	if resp.Status != http1.StatusInternalServerError {
 		t.Errorf("status = %s, want 500", resp.Status)
 	}

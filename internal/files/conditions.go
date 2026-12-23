@@ -47,22 +47,46 @@ func (v version) lastModified() string {
 // that RFC 9110 section 13.2.2 defines. It returns StatusOK, StatusNotModified, or
 // StatusPreconditionFailed.
 func (v version) evaluateConditions(req *http1.Request) http1.Status {
-	if values := req.Header.Values("If-Match"); len(values) > 0 {
-		if !slices.ContainsFunc(entityTags(values), func(tag string) bool { return tag == v.tag || tag == "*" }) {
-			return http1.StatusPreconditionFailed
-		}
-	} else if since, ok := timeField(req, "If-Unmodified-Since"); ok && v.modified.After(since) {
+	if !v.isExpected(req) {
 		return http1.StatusPreconditionFailed
 	}
-
-	if values := req.Header.Values("If-None-Match"); len(values) > 0 {
-		if slices.ContainsFunc(entityTags(values), func(tag string) bool { return strings.TrimPrefix(tag, "W/") == v.tag || tag == "*" }) {
-			return http1.StatusNotModified
-		}
-	} else if since, ok := timeField(req, "If-Modified-Since"); ok && !v.modified.After(since) {
+	if v.isKnown(req) {
+		return http1.StatusNotModified
+	}
+	since, ok := timeField(req, "If-Modified-Since")
+	if ok && len(req.Header.Values("If-None-Match")) == 0 && !v.modified.After(since) {
 		return http1.StatusNotModified
 	}
 	return http1.StatusOK
+}
+
+// allowsUpload reports whether the conditions of a PUT request allow it to replace the
+// file that old describes, or to create one if old is nil.
+func allowsUpload(req *http1.Request, old fs.FileInfo) bool {
+	if old == nil {
+		return len(req.Header.Values("If-Match")) == 0
+	}
+	// The client can have the tag of either content.
+	current := newVersion(old)
+	compressed := current.compressed()
+	return (current.isExpected(req) || compressed.isExpected(req)) && !current.isKnown(req) && !compressed.isKnown(req)
+}
+
+// isExpected reports whether v is a version that req accepts in If-Match, or else in
+// If-Unmodified-Since.
+func (v version) isExpected(req *http1.Request) bool {
+	if values := req.Header.Values("If-Match"); len(values) > 0 {
+		return slices.ContainsFunc(entityTags(values), func(tag string) bool { return tag == v.tag || tag == "*" })
+	}
+	since, ok := timeField(req, "If-Unmodified-Since")
+	return !ok || !v.modified.After(since)
+}
+
+// isKnown reports whether If-None-Match has the tag of v.
+func (v version) isKnown(req *http1.Request) bool {
+	return slices.ContainsFunc(entityTags(req.Header.Values("If-None-Match")), func(tag string) bool {
+		return strings.TrimPrefix(tag, "W/") == v.tag || tag == "*"
+	})
 }
 
 var entityTag = regexp.MustCompile(`(W/)?"[^"]*"|\*`)

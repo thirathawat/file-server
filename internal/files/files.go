@@ -14,6 +14,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/thirathawat/file-server/internal/http1"
@@ -22,20 +23,45 @@ import (
 // Directory shares the files in a directory and its subdirectories.
 type Directory struct {
 	root   *os.Root
+	access Access
 	logger *slog.Logger
+	// replacing makes uploads take turns to check their conditions and replace a file.
+	// Other programs can still change the file in between.
+	replacing sync.Mutex
 }
+
+// Access is what clients can do with a directory.
+type Access int
+
+// The kinds of access.
+const (
+	ReadOnly Access = iota
+	// Writable lets clients also create and replace files.
+	Writable
+)
 
 // New returns a directory that shares the files in root. It logs problems with files
 // to logger.
-func New(root *os.Root, logger *slog.Logger) *Directory {
-	return &Directory{root: root, logger: logger}
+func New(root *os.Root, access Access, logger *slog.Logger) *Directory {
+	return &Directory{root: root, access: access, logger: logger}
 }
 
 // Respond returns the response to a request. It's safe for concurrent use.
 func (d *Directory) Respond(req *http1.Request) *http1.Response {
-	if allowed := []string{"GET", "HEAD"}; !slices.Contains(allowed, req.Method) {
+	allowed := []string{"GET", "HEAD"}
+	if d.access == Writable {
+		allowed = append(allowed, "PUT")
+	}
+	if !slices.Contains(allowed, req.Method) {
 		resp := http1.StatusResponse(http1.StatusMethodNotAllowed)
 		resp.Header.Set("Allow", strings.Join(allowed, ", "))
+		return resp
+	}
+	if req.Method == "PUT" {
+		resp, err := d.store(req)
+		if err != nil {
+			return d.uploadErrorResponse(req, err)
+		}
 		return resp
 	}
 	resp, err := d.response(req)

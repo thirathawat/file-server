@@ -51,6 +51,7 @@ func (s *Server) answer(ctx context.Context, client *timedConn, requests *http1.
 	if err != nil {
 		return true, err
 	}
+	req.Body.SendContinueOnRead(client)
 	resp := s.handler(req)
 	if ctx.Err() != nil || !req.Body.IsRead() {
 		req.ShouldClose = true
