@@ -164,7 +164,11 @@ func fileResponse(req *http1.Request, file *os.File, info fs.FileInfo) (*http1.R
 	sent := byteRange{length: size}
 	if isCompressed {
 		header.Set("Content-Encoding", "gzip")
-		return &http1.Response{Status: status, Header: header, Content: &gzipContent{fileContent{file: file, sent: sent}}}, nil
+		return &http1.Response{
+			Status:  status,
+			Header:  header,
+			Content: &gzipContent{fileContent{file: file, sent: sent}},
+		}, nil
 	}
 
 	header.Set("Accept-Ranges", "bytes")
